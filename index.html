@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>제주 하늘 레이더</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--bg:#0a1020;--card:#111a2e;--ink:#e8eefc;--sub:#8b9bbd;--line:#22304d;--blue:#3fb4ff;--ok:#2ee59d;--warn:#ffb547;--bad:#ff6b6b;--plane:#ffd23f}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Pretendard","Malgun Gothic","Apple SD Gothic Neo",sans-serif;display:flex;flex-direction:column}
+header{padding:12px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+h1{margin:0;font-size:19px}
+.live{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ok);font-weight:700}
+.live i{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok);animation:pulse 1.6s infinite}
+.live.off{color:var(--sub)}.live.off i{background:var(--sub);box-shadow:none;animation:none}
+@keyframes pulse{50%{opacity:.3}}
+.ctrl{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-left:auto}
+select,button{font:inherit;font-size:13px;padding:7px 11px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button.pri{background:var(--blue);border-color:var(--blue);color:#05101f;font-weight:700}
+button.on{border-color:var(--plane);color:var(--plane)}
+main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 330px;min-height:0}
+@media(max-width:900px){main{grid-template-columns:1fr;grid-template-rows:60vh auto}}
+#map{height:100%;min-height:420px;background:#0d1424}
+aside{border-left:1px solid var(--line);overflow:auto;padding:14px;display:grid;gap:12px;align-content:start}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.stat b{display:block;font-size:24px;line-height:1.1;font-variant-numeric:tabular-nums}
+.stat span{font-size:11px;color:var(--sub)}
+#sAir{color:var(--plane)}#sNear{color:var(--ok)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+h2{font-size:13px;margin:0 0 8px;color:var(--sub);font-weight:600}
+#detail .empty{color:var(--sub);font-size:13px}
+.dt-head{display:flex;align-items:baseline;gap:8px}
+.dt-head b{font-size:22px;color:var(--plane)}
+.dt-grid{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin-top:8px;font-size:13px}
+.dt-grid span{color:var(--sub)}
+.list{max-height:330px;overflow:auto}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{color:var(--sub);font-weight:500;position:sticky;top:0;background:var(--card)}
+th,td{padding:5px 4px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+tr.row{cursor:pointer}tr.row:hover td{background:#16223c}tr.sel td{background:#2a2510}
+.tag{font-size:11px;padding:1px 7px;border-radius:10px;background:#1a2540;color:var(--sub)}
+.up{color:var(--ok)}.down{color:var(--warn)}
+.msg{font-size:12px;color:var(--sub);white-space:pre-line}
+.msg.err{color:var(--bad)}
+small.note{display:block;color:var(--sub);font-size:11.5px;line-height:1.5}
+/* 지도 위 요소 */
+.plane{background:none;border:0}
+.plane svg{filter:drop-shadow(0 1px 2px rgba(0,0,0,.6));transition:transform .4s linear}
+.plane.sel svg path{fill:#ff4d4d}
+.cs{background:rgba(10,16,32,.8)!important;color:#ffe27a!important;border:0!important;box-shadow:none!important;font-size:11px;font-weight:700;padding:1px 5px!important}
+.cs::before{display:none}
+.apt{background:none;border:0}
+.apt div{width:14px;height:14px;border-radius:50%;background:var(--ok);border:3px solid #0a1020;box-shadow:0 0 0 2px var(--ok)}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#111a2e;color:var(--ink)}
+.leaflet-bar a{background:#111a2e;color:var(--ink);border-color:var(--line)}
+.leaflet-container .leaflet-control-attribution{background:rgba(10,16,32,.7);color:#6b7a99}
+.leaflet-control-attribution a{color:#8b9bbd}
+@media(prefers-reduced-motion:reduce){.plane svg{transition:none}.live i{animation:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>제주 하늘 레이더</h1>
+  <span class="live off" id="live"><i></i><span id="liveTxt">대기 중</span></span>
+  <div class="ctrl">
+    <select id="area" title="조회 범위">
+      <option value="jeju">제주 주변</option>
+      <option value="south">남해안까지</option>
+      <option value="korea">한반도 전체</option>
+    </select>
+    <select id="interval" title="자동 갱신 간격">
+      <option value="0">자동 갱신 끔</option>
+      <option value="15" selected>15초마다</option>
+      <option value="30">30초마다</option>
+      <option value="60">60초마다</option>
+      <option value="120">2분마다</option>
+    </select>
+    <button id="tStyle">밝은 지도</button>
+    <button id="tLabel" class="on">편명 표시</button>
+    <button id="tTrail" class="on">항적 표시</button>
+    <button id="btn" class="pri">지금 조회</button>
+  </div>
+</header>
+
+<main>
+  <div id="map"></div>
+  <aside>
+    <div class="stats">
+      <div class="stat"><b id="sAir">–</b><span>비행 중</span></div>
+      <div class="stat"><b id="sNear">–</b><span>제주공항 20km</span></div>
+      <div class="stat"><b id="sGround">–</b><span>지상</span></div>
+    </div>
+
+    <div class="card" id="detail"><h2>선택한 항공기</h2><div class="empty">지도나 목록에서 비행기를 눌러 보세요.</div></div>
+
+    <div class="card">
+      <h2>항공기 목록 (제주공항에서 가까운 순)</h2>
+      <div class="list"><table><thead><tr><th>편명</th><th>항공사</th><th class="n">고도</th><th>상태</th></tr></thead><tbody id="tbody"><tr><td colspan="4" style="color:var(--sub)">조회 전</td></tr></tbody></table></div>
+    </div>
+
+    <div class="card">
+      <div class="msg" id="msg">'지금 조회'를 누르면 시작합니다.</div>
+      <small class="note" style="margin-top:8px">비행기 위치: adsb.lol 공개 데이터(전 세계 자원봉사 수신기 네트워크, ODbL). 내 Vercel 중계기를 거쳐 받아옵니다. 조회와 조회 사이에는 속도·방향으로 위치를 이어 그려 부드럽게 움직이게 했어요(추정 위치).</small>
+    </div>
+  </aside>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+  const AREAS = {
+    jeju:  {pt:[33.45,126.6,100], view:[[33.45,126.6],9]},
+    south: {pt:[34.3,127.4,200],  view:[[34.3,127.4],8]},
+    korea: {pt:[36.0,127.8,250],  view:[[36.0,127.8],7]}
+  };
+  // 중계기 주소: Vercel에서 열면 자동, 파일로 열면 아래 주소를 내 Vercel 주소로 바꾸세요
+  const RELAY = location.protocol.startsWith('http') ? '' : 'https://내-프로젝트.vercel.app';
+  const CJU = [33.5113, 126.4930], NEAR_KM = 20, TRAIL_MAX = 40;
+  const AIRLINES = {KAL:'대한항공',AAR:'아시아나',JJA:'제주항공',JNA:'진에어',TWB:'티웨이',ABL:'에어부산',ASV:'에어서울',ESR:'이스타',EOK:'에어로케이',APZ:'에어프레미아',KJA:'파라타',HGG:'하이에어',CES:'중국동방',CSN:'중국남방',CCA:'중국국제',CXA:'샤먼항공',JAL:'일본항공',ANA:'전일본공수',CPA:'캐세이',EVA:'에바항공',CAL:'중화항공',FDX:'페덱스',UPS:'UPS'};
+
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  // 지도
+  const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
+  const TILES = {
+    dark:  [ESRI+'Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',  ESRI+'Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}'],
+    light: [ESRI+'World_Street_Map/MapServer/tile/{z}/{y}/{x}', null]
+  };
+  const ATTR = '지도 &copy; Esri | 항공기: adsb.lol (ODbL)';
+  const map = L.map('map', {zoomControl:true}).setView(...AREAS.jeju.view);
+  let styleKey = 'dark';
+  const base = L.tileLayer(TILES.dark[0], {maxZoom:14, attribution:ATTR}).addTo(map);
+  const labels = L.tileLayer(TILES.dark[1], {maxZoom:14, pane:'overlayPane'}).addTo(map);
+  L.circle(CJU, {radius:NEAR_KM*1000, color:'#2ee59d', weight:1, opacity:.6, fillOpacity:.05, interactive:false}).addTo(map);
+  L.marker(CJU, {icon:L.divIcon({className:'apt', html:'<div></div>', iconSize:[14,14]}), interactive:false})
+    .bindTooltip('제주국제공항', {permanent:true, direction:'right', offset:[10,0], className:'cs'}).addTo(map);
+  const trailLayer = L.layerGroup().addTo(map);
+  const planeLayer = L.layerGroup().addTo(map);
+
+  // 상태
+  const planes = new Map();   // icao24 → {data, marker, trail, path}
+  let selected = null, showLabel = true, showTrail = true, areaKey = 'jeju', timer = null, lastFetch = 0;
+
+  function km(a, b){
+    const R=6371, r=Math.PI/180, dLa=(b[0]-a[0])*r, dLo=(b[1]-a[1])*r;
+    const x=Math.sin(dLa/2)**2+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(dLo/2)**2;
+    return 2*R*Math.asin(Math.sqrt(x));
+  }
+  const airline = cs => AIRLINES[(cs||'').slice(0,3)] || '–';
+  const status = p => p.ground ? '지상' : p.vr > 120 ? '상승' : p.vr < -120 ? '하강' : '순항';
+
+  const svgPlane = (deg) => `<svg width="28" height="28" viewBox="0 0 24 24" style="transform:rotate(${deg||0}deg)"><path fill="#ffd23f" stroke="#3a2c00" stroke-width=".7" d="M12 1.5c.9 0 1.4 1 1.4 2.2v5.3l8.1 4.8v2.1l-8.1-2.5v4.6l2.4 1.8v1.8L12 20.6l-3.8 1v-1.8l2.4-1.8v-4.6l-8.1 2.5v-2.1l8.1-4.8V3.7c0-1.2.5-2.2 1.4-2.2z"/></svg>`;
+
+  function makeMarker(p){
+    const m = L.marker([p.lat,p.lon], {icon:L.divIcon({className:'plane', html:svgPlane(p.track), iconSize:[28,28], iconAnchor:[14,14]})});
+    m.on('click', () => select(p.id));
+    return m;
+  }
+
+  function setLabel(rec){
+    rec.marker.unbindTooltip();
+    if (showLabel && !rec.data.ground)
+      rec.marker.bindTooltip(esc(rec.data.cs), {permanent:true, direction:'right', offset:[12,0], className:'cs'});
+  }
+
+  function updateIcon(rec){
+    const el = rec.marker.getElement();
+    if (!el) return;
+    const svg = el.querySelector('svg');
+    if (svg) svg.style.transform = `rotate(${rec.data.track||0}deg)`;
+    el.classList.toggle('sel', rec.data.id === selected);
+    el.style.opacity = rec.data.ground ? .55 : 1;
+  }
+
+  // 조회 사이 위치 이어 그리기 (속도·방향으로 추정)
+  function step(){
+    const now = Date.now()/1000;
+    planes.forEach(rec => {
+      const p = rec.data;
+      if (p.ground || !p.spd || p.track == null) return;
+      const dt = Math.min(now - p.t0, 180);
+      const d = p.spd * dt / 3600;                     // km (속도 km/h)
+      const r = Math.PI/180;
+      const lat = p.lat0 + (d*Math.cos(p.track*r))/111.32;
+      const lon = p.lon0 + (d*Math.sin(p.track*r))/(111.32*Math.cos(p.lat0*r));
+      p.lat = lat; p.lon = lon;
+      rec.marker.setLatLng([lat, lon]);
+    });
+  }
+  setInterval(step, 500);
+
+  async function load(){
+    const [lat,lon,dist] = AREAS[areaKey].pt;
+    const btn = $('btn'), msg = $('msg');
+    btn.disabled = true; msg.className = 'msg'; msg.textContent = '조회 중…';
+    try{
+      const res = await fetch(`${RELAY}/api/planes?lat=${lat}&lon=${lon}&dist=${dist}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      const t = data.time || Date.now()/1000;
+      const seen = new Set();
+
+      (data.planes || []).forEach(q => {
+        const now = Date.now()/1000;
+        const p = {...q, lat0:q.lat, lon0:q.lon, t0: now - (q.age||0), vr: q.vr||0};
+        seen.add(p.id);
+        let rec = planes.get(p.id);
+        if (!rec){
+          rec = {data:p, marker:makeMarker(p), path:[], trail:L.polyline([], {color:'#ffd23f', weight:2, opacity:.55, interactive:false})};
+          rec.marker.addTo(planeLayer); rec.trail.addTo(trailLayer);
+          planes.set(p.id, rec);
+        } else {
+          rec.data = p;
+          rec.marker.setLatLng([p.lat, p.lon]);
+        }
+        rec.path.push([p.lat, p.lon]);
+        if (rec.path.length > TRAIL_MAX) rec.path.shift();
+        rec.trail.setLatLngs(showTrail ? rec.path : []);
+        setLabel(rec); updateIcon(rec);
+      });
+
+      planes.forEach((rec, id) => {
+        if (!seen.has(id)){ planeLayer.removeLayer(rec.marker); trailLayer.removeLayer(rec.trail); planes.delete(id); if (selected === id) selected = null; }
+      });
+
+      lastFetch = Date.now();
+      render();
+      msg.textContent = `데이터 기준 ${new Date(t*1000).toLocaleTimeString('ko-KR')} · 출처 adsb.lol · ${data.count ?? 0}대 수신`;
+      $('live').classList.remove('off'); $('liveTxt').textContent = 'LIVE';
+    } catch(e){
+      msg.className = 'msg err';
+      msg.textContent = `조회에 실패했어요 (${e.message}).\n· 파일로 열었다면 코드 안의 RELAY 주소를 내 Vercel 주소로 바꿨는지 확인해 주세요.\n· 기관망에서는 외부 사이트가 막힐 수 있어요 → 인터넷망에서 다시 시도해 보세요.`;
+      $('live').classList.add('off'); $('liveTxt').textContent = '수신 끊김';
+      setTimer(0); $('interval').value = '0';
+    } finally { btn.disabled = false; }
+  }
+
+  function render(){
+    const list = [...planes.values()].map(r => r.data);
+    list.forEach(p => p.dist = km(CJU, [p.lat, p.lon]));
+    list.sort((a,b) => a.dist - b.dist);
+    $('sAir').textContent = list.filter(p => !p.ground).length;
+    $('sGround').textContent = list.filter(p => p.ground).length;
+    $('sNear').textContent = list.filter(p => p.dist <= NEAR_KM).length;
+    $('tbody').innerHTML = list.length ? list.map(p => `
+      <tr class="row${p.id===selected?' sel':''}" data-id="${esc(p.id)}">
+        <td>${esc(p.cs)}</td><td>${esc(airline(p.cs))}</td>
+        <td class="n">${p.alt!=null?Math.round(p.alt).toLocaleString()+'m':'–'}</td>
+        <td><span class="tag ${p.vr>120?'up':p.vr<-120?'down':''}">${status(p)}</span></td></tr>`).join('')
+      : '<tr><td colspan="4" style="color:var(--sub)">잡힌 항공기가 없습니다</td></tr>';
+    renderDetail();
+  }
+
+  function renderDetail(){
+    const box = $('detail');
+    const rec = selected && planes.get(selected);
+    if (!rec){ box.innerHTML = '<h2>선택한 항공기</h2><div class="empty">지도나 목록에서 비행기를 눌러 보세요.</div>'; return; }
+    const p = rec.data;
+    box.innerHTML = `<h2>선택한 항공기</h2>
+      <div class="dt-head"><b>${esc(p.cs)}</b><span>${esc(airline(p.cs))}</span></div>
+      <div class="dt-grid">
+        <span>상태</span><div>${status(p)}</div>
+        <span>고도</span><div>${p.alt!=null?Math.round(p.alt).toLocaleString()+' m ('+Math.round(p.alt*3.281).toLocaleString()+' ft)':'–'}</div>
+        <span>속도</span><div>${p.spd!=null?p.spd+' km/h':'–'}</div>
+        <span>진행 방향</span><div>${p.track!=null?Math.round(p.track)+'°':'–'}</div>
+        <span>상승률</span><div>${p.vr?(p.vr>0?'+':'')+p.vr+' m/분':'–'}</div>
+        <span>공항까지</span><div>${km(CJU,[p.lat,p.lon]).toFixed(1)} km</div>
+        <span>기종</span><div>${esc(p.type||'–')}</div>
+        <span>등록부호</span><div>${esc(p.reg||'–')}</div>
+        <span>식별코드</span><div>${esc(p.id)}</div>
+      </div>`;
+  }
+
+  function select(id){
+    selected = (selected === id) ? null : id;
+    planes.forEach(updateIcon);
+    const rec = selected && planes.get(selected);
+    if (rec) map.panTo(rec.marker.getLatLng(), {animate:true});
+    render();
+  }
+
+  function setTimer(sec){
+    if (timer){ clearInterval(timer); timer = null; }
+    if (sec > 0) timer = setInterval(load, sec*1000);
+  }
+
+  // 이벤트
+  $('btn').addEventListener('click', () => { load(); setTimer(+$('interval').value); });
+  $('tbody').addEventListener('click', e => { const tr = e.target.closest('tr.row'); if (tr) select(tr.dataset.id); });
+  $('interval').addEventListener('change', e => { const v = +e.target.value; setTimer(v); if (v && Date.now()-lastFetch > v*1000) load(); });
+  $('area').addEventListener('change', e => {
+    areaKey = e.target.value; map.setView(...AREAS[areaKey].view);
+    planes.forEach(r => { planeLayer.removeLayer(r.marker); trailLayer.removeLayer(r.trail); }); planes.clear(); selected = null;
+    load();
+  });
+  $('tStyle').addEventListener('click', e => {
+    styleKey = styleKey === 'dark' ? 'light' : 'dark';
+    base.setUrl(TILES[styleKey][0]);
+    if (TILES[styleKey][1]){ labels.setUrl(TILES[styleKey][1]); if (!map.hasLayer(labels)) labels.addTo(map); } else map.removeLayer(labels);
+    e.target.textContent = styleKey === 'dark' ? '밝은 지도' : '어두운 지도';
+  });
+  $('tLabel').addEventListener('click', e => { showLabel = !showLabel; e.target.classList.toggle('on', showLabel); planes.forEach(setLabel); });
+  $('tTrail').addEventListener('click', e => { showTrail = !showTrail; e.target.classList.toggle('on', showTrail); planes.forEach(r => r.trail.setLatLngs(showTrail ? r.path : [])); });
+  map.on('zoomend', () => planes.forEach(updateIcon));
+}
+</script>
+</body>
+</html>
